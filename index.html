@@ -7,13 +7,14 @@
   <meta name="description" content="在手机上探索蓟州一中，转动视角、切换昼夜、查看校园亮灯。">
   <meta property="og:type" content="website">
   <meta property="og:title" content="蓟州一中 · 互动校园沙盘">
-  <meta property="og:description" content="在手机上转动视角，看看白天、黄昏和亮灯后的校园。"><link rel="stylesheet" href="./style.css">
+  <meta property="og:description" content="在手机上转动视角，看看白天、黄昏和亮灯后的校园。"><link rel="stylesheet" href="./style.css?v=2">
 </head>
 <body>
   <main id="stage" aria-label="蓟州一中夏季三维校园沙盘"></main>
   <header class="label"><span class="emblem" aria-hidden="true">蓟</span><div><h1>蓟州一中</h1><p>夏季校园沙盘</p></div></header>
   <div class="top-actions"><button type="button" id="reset" aria-label="回到全景" title="回到全景"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.7 9.3a8.45 8.45 0 1 1 .1 6.2M3.5 3.5v5.8h5.8"/></svg><span>回到全景</span></button></div>
-  <section class="lighting" aria-label="校园照明">
+  <fieldset class="lighting" aria-label="校园照明" disabled>
+    <small id="lighting-status" role="status">正在准备昼夜效果…</small>
     <div class="segmented" role="group" aria-label="时段">
       <button type="button" data-period="day" aria-pressed="true">白天</button>
       <button type="button" data-period="dusk" aria-pressed="false">黄昏</button>
@@ -27,13 +28,23 @@
         <button type="button" data-windows="100" aria-pressed="false">全亮</button>
       </div>
     </div>
-  </section>
+  </fieldset>
   <section class="dock" aria-label="观察机位"><span class="dock-label">观察机位</span><nav id="views" aria-label="切换机位">
     <button type="button" data-view="overview" aria-pressed="true">校园全景</button><button type="button" data-view="north" aria-pressed="false">弘毅楼北广场</button><button type="button" data-view="track" aria-pressed="false">北操场弯道</button>
   </nav></section>
   <aside id="help"><span class="desktop">按住画面转动<span>·</span>右键平移<span>·</span>滚轮缩放</span><span class="touch">按住画面转动<span>·</span>双指缩放或平移</span></aside>
   <div id="joystick" aria-hidden="true"><i></i></div>
-  <section id="status" role="status" aria-live="polite"><span id="status-text">正在载入校园…</span><progress id="progress"></progress><button id="retry" type="button" hidden>重新载入</button></section>
-  <script type="module" src="./viewer.js"></script>
+  <section id="status" role="status" aria-live="polite"><span id="status-text">正在下载 3D 校园…</span><progress id="progress"></progress><button id="retry" type="button" hidden>重新载入</button></section>
+  <script>
+    window.campusLoadTimer = setTimeout(() => {
+      const stage = document.querySelector('#stage');
+      if (stage.dataset.state === 'ready' || stage.dataset.state === 'error') return;
+      document.querySelector('#status-text').textContent = '模型加载较慢，可以重新载入。';
+      document.querySelector('#progress').hidden = true;
+      document.querySelector('#retry').hidden = false;
+    }, 30000);
+    document.querySelector('#retry').onclick = () => location.reload();
+  </script>
+  <script type="module" src="./viewer.js?v=2"></script>
 </body>
 </html>

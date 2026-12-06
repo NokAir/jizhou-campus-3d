@@ -14,6 +14,9 @@ const progress = document.querySelector('#progress');
 const buttons = [...document.querySelectorAll('#views button')];
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const coarse = matchMedia('(pointer:coarse)').matches;
+const lightingPanel = document.querySelector('.lighting');
+const modelPath = './assets/campus-fast.glb';
+let renderingStarted = false;
 const plan = (x,y,z) => new Vector3((x-705)*.715,z,(y-810)*.715);
 const points = {
   north: {eye:plan(687.1,820.9,2.15), focus:plan(688,843.0,5.8), fov:65},
@@ -25,7 +28,62 @@ const scanWidths = {clean_asphalt:2.1,rubberized_track:2,hexagonal_concrete_pavi
 let activeView='overview', tween=null, campusBounds, ready=false, needsDraw=true;
 let renderer, scene, camera, controls, lighting;
 const dirty=()=>{needsDraw=true;};
-function fail(message){statusBox.hidden=false;statusText.textContent=message;progress.hidden=true;document.querySelector('#retry').hidden=false;stage.dataset.state='error';}
+function fail(message){
+  statusBox.hidden=false;statusText.textContent=message;progress.hidden=true;
+  document.querySelector('#retry').hidden=false;
+  stage.dataset.state='error';
+}
+function updateDownload(received, total) {
+  if (!total || received >= total) {
+    progress.removeAttribute('value');
+    return;
+  }
+  progress.max = total;
+  progress.value = received;
+}
+async function loadModel(loader) {
+  const controller = new AbortController();
+  let timeout;
+  const resetTimeout = () => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => controller.abort(), 18000);
+  };
+  try {
+    resetTimeout();
+    const response = await fetch(modelPath, {signal:controller.signal});
+    if (!response.ok) throw Error('下载校园模型失败');
+    const reader = response.body?.getReader();
+    let modelBytes;
+    if (reader) {
+      const expected = Number(response.headers.get('content-encoding') ? 0 : response.headers.get('content-length'));
+      const chunks = [];
+      let count = 0;
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        resetTimeout();
+        chunks.push(value);
+        count += value.byteLength;
+        updateDownload(count, expected);
+      }
+      const joined = new Uint8Array(count);
+      let offset = 0;
+      for (const chunk of chunks) {
+        joined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      modelBytes = joined.buffer;
+    } else {
+      modelBytes = await response.arrayBuffer();
+    }
+    statusText.textContent = '正在绘制 3D 校园…';
+    progress.removeAttribute('value');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return await loader.parseAsync(modelBytes, './assets/');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 document.querySelector('#retry').onclick=()=>location.reload();
 async function summerSky(){
   // The panorama is aligned to the real sun in our Blender scene. Its stored
@@ -72,7 +130,7 @@ function setView(name, immediate=false){
 }
 function draw(now){
   if(document.hidden||!ready)return;
-  if(lighting.tick(now))dirty();
+  if(lighting?.tick(now))dirty();
   if(tween){
     const t=Math.min(1,(now-tween.start)/770), k=t*t*(3-2*t);
     camera.position.lerpVectors(tween.from,tween.to,k); controls.target.lerpVectors(tween.old,tween.target,k);
@@ -91,15 +149,16 @@ async function run(){
   renderer.domElement.setAttribute('aria-label','可旋转的校园模型');
   renderer.domElement.tabIndex=0;
   renderer.outputColorSpace=SRGBColorSpace;renderer.toneMapping=ACESFilmicToneMapping;renderer.toneMappingExposure=1.04;
-  renderer.setPixelRatio(Math.min(devicePixelRatio,coarse?1.45:1.75));
-  renderer.shadowMap.enabled=true;
+  renderer.setPixelRatio(Math.min(devicePixelRatio,coarse?1.20:1.75));
+  renderer.shadowMap.enabled=false;
   renderer.shadowMap.type=PCFShadowMap;
   renderer.shadowMap.autoUpdate=false;
   scene=new Scene();
-  scene.background=await summerSky();
-  scene.backgroundIntensity=3.25;
-  scene.environment=scene.background;
-  scene.environmentIntensity=1.36;
+  scene.background=new Color(0xbfd3dd);
+  const skyRequest=summerSky().catch(error=>{
+    console.warn('白天天空未载入',error);
+    return null;
+  });
   scene.fog=new FogExp2(0xd8e2db,.00038);
   camera=new PerspectiveCamera(40,1,.12,2500);
   controls=new OrbitControls(camera,renderer.domElement);
@@ -130,11 +189,8 @@ async function run(){
   const loader=new GLTFLoader();
   const { MeshoptDecoder }=await import('./vendor/meshopt_decoder.module.js');
   loader.setMeshoptDecoder(MeshoptDecoder);
-  const gltf=await loader.loadAsync('./assets/campus.glb',event=>{
-    if(event.lengthComputable&&event.total){progress.max=event.total;progress.value=event.loaded;}
-  });
-  statusText.textContent='正在准备夏季材质…';
-  const model=gltf.scene, bounds=new Box3().setFromObject(model,true);
+  const gltf=await loadModel(loader);
+  const model=gltf.scene, bounds=new Box3().setFromObject(model);
   if(bounds.isEmpty())throw Error('空模型');
   campusBounds=bounds;
   const materials=new Set();
@@ -144,6 +200,21 @@ async function run(){
     mats.forEach(m=>materials.add(m));
     o.castShadow=true;o.receiveShadow=true;
   });
+  scene.add(model);
+  camera.aspect=stage.clientWidth/stage.clientHeight;
+  renderer.setSize(stage.clientWidth,stage.clientHeight,false);
+  ready=true;setView('overview',true);
+  for(const b of buttons)b.onclick=()=>setView(b.dataset.view);
+  document.querySelector('#reset').onclick=()=>setView('overview');
+  document.addEventListener('visibilitychange',dirty);
+  // Present an interactive daylight frame before decoding textures or compiling the night shaders.
+  renderer.render(scene,camera);
+  renderingStarted=true;
+  clearTimeout(window.campusLoadTimer);
+  stage.dataset.state='ready';
+  statusBox.hidden=true;
+  await new Promise(resolve => setTimeout(resolve, 70));
+
   const textureLoader=new TextureLoader(), textureSets=new Map();
   const optionalMissing=[];
   async function textureSet(id){
@@ -158,7 +229,7 @@ async function run(){
     }));
     textureSets.set(id,promise);return promise;
   }
-  await Promise.all([...materials].map(async m=>{
+  const loadMaterials = Promise.all([...materials].map(async m=>{
     const id=m.userData.polyHaven||materialIDs[m.name];
     if(m.name==='glass'){m.metalness=.32;m.roughness=.22;m.envMapIntensity=1.08;}
     if(m.name==='water'){m.roughness=.23;m.metalness=.20;}
@@ -172,19 +243,32 @@ async function run(){
       m.roughnessMap=arm;m.roughness=1;m.metalness=0;
       // ARM is shared by reference. AO uses the same zero-indexed UV channel.
       m.aoMap=arm;m.aoMapIntensity=.46;
-      m.needsUpdate=true;
+      m.needsUpdate=true;dirty();
     }catch(error){console.warn('材质载入失败',id,error);optionalMissing.push(id);}
   }));
-  scene.add(model);
-  lighting=await createLighting({scene,renderer,sun,hemi,model,soil,daySky:scene.background,dirty});
-  renderer.shadowMap.needsUpdate=true;
-  camera.aspect=stage.clientWidth/stage.clientHeight;
-  renderer.setSize(stage.clientWidth,stage.clientHeight,false);
-  ready=true;setView('overview',true);stage.dataset.state='ready';
-  stage.dataset.materials=String(textureSets.size-optionalMissing.length);
-  statusBox.hidden=true;
-  for(const b of buttons)b.onclick=()=>setView(b.dataset.view);
-  document.querySelector('#reset').onclick=()=>setView('overview');
-  document.addEventListener('visibilitychange',dirty);
+  loadMaterials.then(()=>{
+    stage.dataset.materials=String(textureSets.size-optionalMissing.length);
+  });
+  const daySky=await skyRequest;
+  if(daySky){
+    scene.background=daySky;
+    scene.backgroundIntensity=3.25;
+    renderer.shadowMap.enabled=true;renderer.shadowMap.needsUpdate=true;
+    dirty();
+    try {
+      lighting=await createLighting({scene,renderer,sun,hemi,model,soil,daySky,dirty});
+      lightingPanel.disabled=false;
+      document.querySelector('#lighting-status').hidden=true;
+    } catch(error) {
+      console.warn('昼夜资源未载入',error);
+      document.querySelector('#lighting-status').textContent='昼夜资源暂未载入';
+    }
+  } else {
+    document.querySelector('#lighting-status').textContent='昼夜资源暂未载入';
+  }
+  dirty();
 }
-run().catch(e=>{console.error(e);fail('校园模型未能载入，请检查本地服务和图形支持。');});
+run().catch(error=>{
+  console.error(error);
+  if(!renderingStarted)fail(error.name==='AbortError'?'模型下载中断，请重新载入。':'3D 模型未能载入，请重新载入。');
+});
