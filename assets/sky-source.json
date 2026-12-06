@@ -1,0 +1,12 @@
+{
+  "asset": "Kloofendal 48d Partly Cloudy (Pure Sky)",
+  "url": "https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky",
+  "authors": [
+    "Greg Zaal",
+    "Jarod Guest"
+  ],
+  "license": "CC0",
+  "source_hdr": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_48d_partly_cloudy_puresky_2k.hdr",
+  "source_md5": "2eba3a4d7eeb23cbfbeca364c97e7980",
+  "adaptation": "2048x1024 panorama, shifted azimuth, capped sun core, tinted lower hemisphere, scaled linear radiance by 0.25 before sRGB JPEG. Decode as sRGB and multiply by four to recover relative sky radiance."
+}
